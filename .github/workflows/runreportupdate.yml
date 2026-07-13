@@ -1,0 +1,76 @@
+name: Run PO Fulfillment Report
+
+on:
+  workflow_dispatch:  # Manual trigger only
+
+jobs:
+  run-report:
+    runs-on: ubuntu-latest
+    
+    steps:
+    # Step 1: Setup SSH Agent with your private key
+    - name: Setup SSH Agent
+      uses: webfactory/ssh-agent@v0.9.0
+      with:
+        ssh-private-key: ${{ secrets.PRIVATE_REPO_SSH_KEY }}
+    
+    # Step 2: Add GitHub to known hosts (optional but recommended)
+    - name: Add GitHub to known hosts
+      run: |
+        mkdir -p ~/.ssh
+        ssh-keyscan github.com >> ~/.ssh/known_hosts
+    
+    # Step 3: Clone the private repository
+    - name: Clone Private Repository
+      run: |
+        git clone git@github.com:LongwayDataTeam/PO_Fulfillment_pvt.git private-repo
+        echo "✅ Private repository cloned successfully"
+        ls -la private-repo/
+    
+    # Step 4: Set up Python
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+    
+    # Step 5: Install dependencies from private repo
+    - name: Install dependencies
+      working-directory: private-repo
+      run: |
+        python -m pip install --upgrade pip
+        if [ -f requirements.txt ]; then
+          pip install -r requirements.txt
+          echo "✅ Dependencies installed"
+        else
+          echo "⚠️ No requirements.txt found"
+        fi
+    
+    # Step 6: Run the PO Fulfillment Report script
+    - name: Run PO Fulfillment Report
+      env:
+        GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+      working-directory: private-repo
+      run: |
+        python po_fulfillment_report.py
+        echo "✅ Report generation completed"
+    
+    # Step 7: Upload artifacts (optional)
+    - name: Upload report artifacts
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: report-output
+        path: |
+          private-repo/*.xlsx
+          private-repo/*.csv
+          private-repo/*.log
+          private-repo/*.json
+        retention-days: 7
+    
+    # Step 8: Cleanup (optional)
+    - name: Cleanup
+      if: always()
+      run: |
+        rm -rf private-repo || true
+        echo "🧹 Cleanup completed"
