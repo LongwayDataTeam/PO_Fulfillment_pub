@@ -1,40 +1,66 @@
 name: Run PO Fulfillment Report
 
 on:
-  workflow_dispatch:  # Manual trigger only
+  workflow_dispatch:
+    description: 'Manually trigger the report generation'
+    inputs:
+      branch:
+        description: 'Branch to use'
+        required: false
+        default: 'main'
+        type: string
+  schedule:
+    # Run every hour at minute 0 UTC
+    - cron: '0 * * * *'
+
+# Prevent concurrent runs
+concurrency:
+  group: report-generation
+  cancel-in-progress: false
 
 jobs:
   run-report:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     
     steps:
-    # Step 1: Setup SSH Agent with your private key
+    - name: Log run information
+      run: |
+        echo "🔄 Run Type: ${{ github.event_name }}"
+        echo "🕐 Time: $(date -u)"
+        echo "📂 Branch: ${{ github.ref_name }}"
+        if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+          echo "👤 Triggered by: ${{ github.actor }}"
+        fi
+    
     - name: Setup SSH Agent
       uses: webfactory/ssh-agent@v0.9.0
       with:
         ssh-private-key: ${{ secrets.PRIVATE_REPO_SSH_KEY }}
     
-    # Step 2: Add GitHub to known hosts (optional but recommended)
     - name: Add GitHub to known hosts
       run: |
         mkdir -p ~/.ssh
         ssh-keyscan github.com >> ~/.ssh/known_hosts
     
-    # Step 3: Clone the private repository
     - name: Clone Private Repository
       run: |
         git clone git@github.com:LongwayDataTeam/PO_Fulfillment_pvt.git private-repo
-        echo "✅ Private repository cloned successfully"
-        ls -la private-repo/
+        cd private-repo
+        if [ "${{ github.event_name }}" == "workflow_dispatch" ] && [ "${{ github.event.inputs.branch }}" != "" ]; then
+          git checkout ${{ github.event.inputs.branch }}
+        fi
+        echo "✅ Cloned repository: $(pwd)"
+        echo "📁 Contents:"
+        ls -la
     
-    # Step 4: Set up Python
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
         cache: 'pip'
+        cache-dependency-path: private-repo/requirements.txt
     
-    # Step 5: Install dependencies from private repo
     - name: Install dependencies
       working-directory: private-repo
       run: |
@@ -42,35 +68,43 @@ jobs:
         if [ -f requirements.txt ]; then
           pip install -r requirements.txt
           echo "✅ Dependencies installed"
+          pip list
         else
           echo "⚠️ No requirements.txt found"
         fi
     
-    # Step 6: Run the PO Fulfillment Report script
     - name: Run PO Fulfillment Report
       env:
         GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
       working-directory: private-repo
       run: |
+        echo "🔄 Starting report generation at $(date -u)"
         python po_fulfillment_report.py
-        echo "✅ Report generation completed"
+        echo "✅ Report generation completed at $(date -u)"
     
-    # Step 7: Upload artifacts (optional)
     - name: Upload report artifacts
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: report-output
+        name: report-output-${{ github.run_id }}
         path: |
           private-repo/*.xlsx
           private-repo/*.csv
           private-repo/*.log
           private-repo/*.json
+          private-repo/*.txt
         retention-days: 7
+        if-no-files-found: warn
     
-    # Step 8: Cleanup (optional)
     - name: Cleanup
       if: always()
       run: |
         rm -rf private-repo || true
-        echo "🧹 Cleanup completed"
+        echo "🧹 Cleanup completed at $(date -u)"
+    
+    - name: Send notification on failure
+      if: failure()
+      run: |
+        echo "❌ Workflow failed at $(date -u)"
+        echo "Check the logs for details"
+        # Add your notification logic here (Slack, Email, etc.)
